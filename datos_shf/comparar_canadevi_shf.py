@@ -40,6 +40,54 @@ def clave(s):
             "VERACRUZ DE IGNACIO DE LA LLAVE": "VERACRUZ", "MEXICO": "MEXICO"}.get(s, s)
 
 
+CLASES = {1: "1 Mínima", 2: "2 Económica", 3: "3 Interés social", 4: "4 Media", 5: "5 Semilujo",
+          6: "6 Residencial", 7: "7 Residencial plus"}
+
+
+def num(x):
+    try:
+        return float(str(x).replace(",", "").replace("$", "").strip())
+    except ValueError:
+        return None
+
+
+def leer(ruta):
+    """Devuelve (estado, año, mes, clase, n, suma, superficie) desde cubo.csv o desde el CSV fuente de CANADEVI.
+    Del archivo fuente solo se leen estado, fecha, clase, valor y superficie vendible (ningún dato personal)."""
+    crudo = open(ruta, "rb").read(4096)
+    enc = "utf-8-sig"
+    try:
+        crudo.decode("utf-8")
+    except UnicodeDecodeError:
+        enc = "latin-1"
+    f = open(ruta, encoding=enc, newline="")
+    lector = csv.DictReader(f)
+    cols = {c.strip().upper(): c for c in lector.fieldnames}
+    if "MES" in cols:  # cubo.csv publicado
+        for r in lector:
+            sv = float(r["sv"] or 0)
+            if sv > 0:
+                yield r["estado"], int(r["mes"][:4]), int(r["mes"][5:7]), r["clase"], int(float(r["n"] or 0)), float(r["vc"] or 0), sv
+        return
+    c = lambda k: cols[k]
+    malas = 0
+    for r in lector:
+        fe = (r.get(c("FECHA AVALUO")) or "").strip().split(" ")[0]
+        try:
+            d, m, a = (int(x) for x in fe.split("/"))
+        except ValueError:
+            malas += 1; continue
+        m2 = num(r.get(c("$M2 SV")))
+        if not m2:
+            vc, sv = num(r.get(c("VALOR CONCLUIDO"))), num(r.get(c("SUP VENDIBLE")))
+            m2 = vc / sv if vc and sv and sv > 20 else None
+        if not m2 or not 1000 <= m2 <= 300000:  # descarta capturas imposibles
+            malas += 1; continue
+        cl = num(r.get(c("CLASE")))
+        yield r[c("NOM_ENT")], a, m, CLASES.get(int(cl) if cl else 0), 1, m2, 0.0
+    print(f"  filas descartadas (sin fecha o $/m² inválido): {malas:,}")
+
+
 def main(cubo, salida):
     shf, nombre = {}, {}
     for r in csv.DictReader(open(SHF, encoding="utf-8-sig")):
@@ -47,14 +95,10 @@ def main(cubo, salida):
         shf[k] = (float(r["valor_promedio_m2"]), float(r["valor_mediano_m2"]), r["preliminar"])
         nombre[clave(r["entidad"])] = r["entidad"]
 
-    acum = defaultdict(lambda: [0, 0.0, 0.0])  # n, vc, sv
-    for r in csv.DictReader(open(cubo, encoding="utf-8-sig")):
-        a, m = int(r["mes"][:4]), int(r["mes"][5:7])
-        q, e = (m - 1) // 3 + 1, clave(r["estado"])
-        n, vc, sv = int(float(r["n"] or 0)), float(r["vc"] or 0), float(r["sv"] or 0)
-        if sv <= 0:
-            continue
-        for t in {"Todas", GRUPO.get(r["clase"])} - {None}:
+    acum = defaultdict(lambda: [0, 0.0, 0.0])  # n, suma de valor (o de $/m²), superficie (0 en archivo fuente)
+    for e, a, m, cl, n, vc, sv in leer(cubo):
+        q, e = (m - 1) // 3 + 1, clave(e)
+        for t in {"Todas", GRUPO.get(cl)} - {None}:
             for ent in (e, "NACIONAL"):
                 x = acum[(t, ent, a, q)]
                 x[0] += n; x[1] += vc; x[2] += sv
@@ -63,7 +107,7 @@ def main(cubo, salida):
     for (t, e, a, q), (n, vc, sv) in sorted(acum.items()):
         if n < MIN_AVALUOS:
             continue
-        cm2 = vc / sv
+        cm2 = vc / sv if sv else vc / n  # cubo: total ÷ superficie; fuente: promedio de $/m² por avalúo (como SHF)
         tipos_shf = [t] if t != "Todas" else ["Casa-habitación", "Condominio", "Departamento"]
         ref = [shf[(ts, e, a, q)] for ts in tipos_shf if (ts, e, a, q) in shf]
         if not ref:
