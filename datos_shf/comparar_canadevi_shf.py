@@ -70,9 +70,15 @@ def leer(ruta):
                 yield r["estado"], int(r["mes"][:4]), int(r["mes"][5:7]), r["clase"], int(float(r["n"] or 0)), float(r["vc"] or 0), sv
         return
     c = lambda k: cols[k]
-    malas = 0
+    malas, repetidas, vistos = 0, 0, set()
+    kid = cols.get("ID AVALUO")
     for r in lector:
-        fe = (r.get(c("FECHA AVALUO")) or "").strip().split(" ")[0]
+        if kid:  # un avalúo cuenta una sola vez (el archivo trae filas duplicadas)
+            i = (r.get(kid) or "").strip()
+            if i in vistos:
+                repetidas += 1; continue
+            vistos.add(i)
+        fe =(r.get(c("FECHA AVALUO")) or "").strip().split(" ")[0]
         try:
             d, m, a = (int(x) for x in fe.split("/"))
         except ValueError:
@@ -85,7 +91,8 @@ def leer(ruta):
             malas += 1; continue
         cl = num(r.get(c("CLASE")))
         yield r[c("NOM_ENT")], a, m, CLASES.get(int(cl) if cl else 0), 1, m2, 0.0
-    print(f"  filas descartadas (sin fecha o $/m² inválido): {malas:,}")
+    print(f"  avalúos únicos: {len(vistos):,}; repetidos omitidos: {repetidas:,}; "
+          f"descartados (sin fecha o $/m² inválido): {malas:,}")
 
 
 def main(cubo, salida):
