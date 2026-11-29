@@ -10,7 +10,7 @@ cubo.csv (columnas): mes, estado, otorgante, tipo, clase, n, vc, sv, vfc, sc, vf
 Equivalencias de tipo de vivienda:
   SHF Económica-social   ↔ CANADEVI clases 1 Mínima, 2 Económica, 3 Interés social
   SHF Media-residencial  ↔ CANADEVI clases 4 Media, 5 Semilujo, 6 Residencial, 7 Residencial plus
-  SHF Casa-habitación + Condominio + Departamento ↔ CANADEVI total (sirve de "todas").
+  "Todas" ↔ SHF económica-social y media-residencial ponderadas con la mezcla de avalúos de CANADEVI.
 
 Diferencia de método: SHF publica el promedio de los valores por m² de cada avalúo; con el cubo
 solo se puede calcular el valor total ÷ superficie total (promedio ponderado por superficie).
@@ -115,11 +115,18 @@ def main(cubo, salida):
         if n < MIN_AVALUOS:
             continue
         cm2 = vc / sv if sv else vc / n  # cubo: total ÷ superficie; fuente: promedio de $/m² por avalúo (como SHF)
-        tipos_shf = [t] if t != "Todas" else ["Casa-habitación", "Condominio", "Departamento"]
-        ref = [shf[(ts, e, a, q)] for ts in tipos_shf if (ts, e, a, q) in shf]
+        if t != "Todas":
+            ref = [(shf[(t, e, a, q)], 1)] if (t, e, a, q) in shf else []
+        else:
+            # SHF no publica un total: se ponderan sus valores económica-social y media-residencial con la
+            # mezcla de avalúos de CANADEVI (promediar casa/condominio/departamento sesga el total hacia
+            # departamentos, que son pocos y caros).
+            ref = [(shf[(g, e, a, q)], acum[(g, e, a, q)][0]) for g in ("Económica-social", "Media-residencial")
+                   if (g, e, a, q) in shf and acum.get((g, e, a, q), [0])[0] > 0]
         if not ref:
             continue
-        p = sum(x[0] for x in ref) / len(ref)  # para "Todas": promedio simple de los tres tipos (aprox.)
+        p = sum(v[0] * w for v, w in ref) / sum(w for _, w in ref)
+        ref = [v for v, _ in ref]
         filas.append([t, nombre.get(e, e.title()), a, q, n, round(cm2), round(p),
                       round((cm2 / p - 1) * 100, 1), ref[0][2]])
 
